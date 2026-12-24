@@ -41,9 +41,14 @@ type StoragePullRequest struct {
 // инициализируем бд, если всё ок, то возвращается указатель на бд и nil,
 // иначе nil и ошибка и надо завершать программу
 func InitDB() (db *sql.DB, err error) {
+	port := os.Getenv("DB_PORT")
+	if port == "" {
+		port = "5432"
+	}
+
 	connect := fmt.Sprintf(
 		"host=%s port=%s user=%s password=%s dbname=%s sslmode=disable",
-		os.Getenv("DB_HOST"), "5432", os.Getenv("DB_USER"),
+		os.Getenv("DB_HOST"), port, os.Getenv("DB_USER"),
 		os.Getenv("DB_PASSWORD"), os.Getenv("DB_NAME"),
 	)
 
@@ -57,6 +62,7 @@ func InitDB() (db *sql.DB, err error) {
 	}
 
 	if err := db.Ping(); err != nil {
+		db.Close()
 		log.Printf("DB Ping error: %v", err)
 		return nil, fmt.Errorf("cant ping db: %v", err)
 	}
@@ -157,7 +163,7 @@ func GetTeamWithMembers(ctx context.Context, db someSqlQuery, teamName string) (
 		}
 		members = append(members, user)
 	}
-	return members, nil
+	return members, rows.Err()
 }
 
 // создает пул реквест если его нет, если есть то ошибка
@@ -178,13 +184,14 @@ func AddReviewerToPR(ctx context.Context, db someSqlQuery, pullRequestId, review
 	return err
 }
 
-// получает пул реквест по айди, если нет то ошибка
+// Блокируем PR до конца транзакции, чтобы merge и reassign не меняли его одновременно.
 func GetPullRequest(ctx context.Context, db someSqlQuery, pullRequestId string) (StoragePullRequest, error) {
 	var pullRequest StoragePullRequest
 	err := db.QueryRowContext(ctx, `
         SELECT request_id, title, user_id, status, created_at, merged_at
-        FROM pull_requests 
+        FROM pull_requests
         WHERE request_id = $1
+        FOR UPDATE
     `, pullRequestId).Scan(&pullRequest.PullRequestId, &pullRequest.PullRequestName, &pullRequest.AuthorId, &pullRequest.Status, &pullRequest.CreatedAt, &pullRequest.MergedAt)
 	return pullRequest, err
 }
@@ -220,7 +227,7 @@ func GetPRReviewers(ctx context.Context, db someSqlQuery, pullRequestId string) 
 	}
 	defer rows.Close()
 
-	var reviewers []string
+	reviewers := make([]string, 0, 2)
 	for rows.Next() {
 		var reviewerId string
 		if err := rows.Scan(&reviewerId); err != nil {
@@ -228,7 +235,7 @@ func GetPRReviewers(ctx context.Context, db someSqlQuery, pullRequestId string) 
 		}
 		reviewers = append(reviewers, reviewerId)
 	}
-	return reviewers, nil
+	return reviewers, rows.Err()
 }
 
 // удаляет ревьюера из пул реквеста и добавляет нового

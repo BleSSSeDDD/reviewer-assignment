@@ -95,7 +95,7 @@ func (s *TeamsAPIService) TeamGetGet(ctx context.Context, teamName string) (Impl
 		return Response(500, nil), err
 	}
 
-	var openapiMembers []TeamMember
+	openapiMembers := make([]TeamMember, 0, len(storageMembers))
 	for _, storageMember := range storageMembers {
 		openapiMembers = append(openapiMembers, TeamMember{
 			UserId:   storageMember.UserId,

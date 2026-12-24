@@ -80,7 +80,7 @@ func (s *UsersAPIService) UsersGetReviewGet(ctx context.Context, userId string) 
 		return Response(500, nil), err
 	}
 
-	var openapiPullRequests []PullRequestShort
+	openapiPullRequests := make([]PullRequestShort, 0, len(storagePullRequests))
 	for _, storagePullRequest := range storagePullRequests {
 		openapiPullRequests = append(openapiPullRequests, PullRequestShort{
 			PullRequestId:   storagePullRequest.PullRequestId,
