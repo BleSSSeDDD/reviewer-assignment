@@ -13,6 +13,45 @@ function isEmptyList(value) {
   return Array.isArray(value) && value.length === 0;
 }
 
+function checkReassign(timestamp, headers) {
+  const author = `lead_${timestamp}`;
+  const candidates = ['a', 'b', 'c'].map((id) => `${id}_${timestamp}`);
+  const team = {
+    team_name: `review_${timestamp}`,
+    members: [author, ...candidates].map((id) => ({ user_id: id, username: id, is_active: true })),
+  };
+  const created = http.post(`${BASE_URL}/team/add`, JSON.stringify(team), { headers });
+  if (!check(created, { 'команда для замены ревьюера': (r) => r.status === 201 })) return;
+
+  const id = `review_pr_${timestamp}`;
+  const pr = http.post(`${BASE_URL}/pullRequest/create`, JSON.stringify({
+    pull_request_id: id, pull_request_name: 'Review', author_id: author,
+  }), { headers });
+  const reviewers = pr.json('pr.assigned_reviewers');
+  if (!check(reviewers, {
+    'назначены два разных ревьюера из команды': (ids) => pr.status === 201 &&
+      Array.isArray(ids) && ids.length === 2 && ids[0] !== ids[1] && ids.every((v) => candidates.includes(v)),
+  })) return;
+
+  const replacement = candidates.find((v) => !reviewers.includes(v));
+  const request = ['POST', `${BASE_URL}/pullRequest/reassign`, JSON.stringify({
+    pull_request_id: id, old_user_id: reviewers[0],
+  }), { headers, responseCallback: http.expectedStatuses(200, 409) }];
+
+  const results = http.batch([request, request]);
+  check(results, {
+    'один запрос заменил ревьюера, второй получил NOT_ASSIGNED': (rs) =>
+      rs.some((r) => r.status === 200 && r.json('replaced_by') === replacement) &&
+      rs.some((r) => r.status === 409 && r.json('error.code') === 'NOT_ASSIGNED'),
+  });
+
+  const merged = http.post(`${BASE_URL}/pullRequest/merge`, JSON.stringify({ pull_request_id: id }), { headers });
+  check(merged.json('pr.assigned_reviewers'), {
+    'сохранились новый и второй ревьюеры': (ids) =>
+      Array.isArray(ids) && ids.length === 2 && ids.includes(replacement) && ids.includes(reviewers[1]),
+  });
+}
+
 export default function() {
   const headers = { 'Content-Type': 'application/json' };
   const conflict = { headers, responseCallback: http.expectedStatuses(409) };
@@ -56,6 +95,14 @@ export default function() {
       Array.isArray(ids) && ids.length === 1 && ids[0] === reviewer,
   });
 
+  res = http.post(`${BASE_URL}/pullRequest/create`, JSON.stringify(prPayload), conflict);
+  check(res, { 'дубликат pr': (r) => r.status === 409 && r.json('error.code') === 'PR_EXISTS' });
+
+  res = http.post(`${BASE_URL}/team/add`, JSON.stringify({
+    team_name: 'x'.repeat(101), members: [],
+  }), { headers, responseCallback: http.expectedStatuses(400) });
+  check(res, { 'длинное название команды': (r) => r.status === 400 && r.json('error.code') === 'VALUE_TOO_LONG' });
+
   res = http.get(`${BASE_URL}/users/getReview?user_id=${reviewer}`);
   check(res, {
     'ревьюер видит созданный pr': (r) => r.status === 200 &&
@@ -80,7 +127,10 @@ export default function() {
     user_id: reviewer,
     is_active: false
   }), { headers });
-  check(res, { 'обновление статуса пользователя': (r) => r.status === 200 });
+  check(res, { 'смена статуса сохраняет команду': (r) =>
+    r.status === 200 && r.json('user.is_active') === false && r.json('user.team_name') === teamPayload.team_name,
+  });
+  checkReassign(timestamp, headers);
   
   const merge = ['POST', `${BASE_URL}/pullRequest/merge`, JSON.stringify({
     pull_request_id: prPayload.pull_request_id

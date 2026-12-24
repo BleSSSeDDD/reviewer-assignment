@@ -3,7 +3,6 @@ package openapi
 import (
 	"context"
 	"database/sql"
-	"strings"
 
 	"github.com/BleSSSeDDD/reviewer-assignment/server/internal/storage"
 )
@@ -30,7 +29,7 @@ func (s *TeamsAPIService) TeamAddPost(ctx context.Context, team Team) (ImplRespo
 
 	err = storage.CreateTeam(ctx, transaction, team.TeamName)
 	if err != nil {
-		if strings.Contains(err.Error(), "duplicate key") {
+		if storage.IsDuplicate(err) {
 			return Response(409, ErrorResponse{
 				Error: ErrorResponseError{
 					Code:    "TEAM_EXISTS",
@@ -38,7 +37,7 @@ func (s *TeamsAPIService) TeamAddPost(ctx context.Context, team Team) (ImplRespo
 				},
 			}), nil
 		}
-		if strings.Contains(err.Error(), "value too long") {
+		if storage.IsValueTooLong(err) {
 			return Response(400, ErrorResponse{
 				Error: ErrorResponseError{
 					Code:    "VALUE_TOO_LONG",
@@ -52,7 +51,7 @@ func (s *TeamsAPIService) TeamAddPost(ctx context.Context, team Team) (ImplRespo
 	for _, member := range team.Members {
 		err = storage.CreateOrUpdateUser(ctx, transaction, member.UserId, member.Username, team.TeamName, member.IsActive)
 		if err != nil {
-			if strings.Contains(err.Error(), "value too long") {
+			if storage.IsValueTooLong(err) {
 				return Response(400, ErrorResponse{
 					Error: ErrorResponseError{
 						Code:    "VALUE_TOO_LONG",

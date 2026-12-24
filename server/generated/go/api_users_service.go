@@ -3,7 +3,7 @@ package openapi
 import (
 	"context"
 	"database/sql"
-	"strings"
+	"errors"
 
 	"github.com/BleSSSeDDD/reviewer-assignment/server/internal/storage"
 )
@@ -22,14 +22,8 @@ func NewUsersAPIService(db *sql.DB) *UsersAPIService {
 
 // UsersSetIsActivePost - Установить флаг активности пользователя
 func (s *UsersAPIService) UsersSetIsActivePost(ctx context.Context, req UsersSetIsActivePostRequest) (ImplResponse, error) {
-	transaction, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Response(500, nil), err
-	}
-	defer transaction.Rollback()
-
-	storageUser, err := storage.GetUser(ctx, transaction, req.UserId)
-	if err != nil {
+	updatedStorageUser, err := storage.SetUserActive(ctx, s.db, req.UserId, req.IsActive)
+	if errors.Is(err, sql.ErrNoRows) {
 		return Response(404, ErrorResponse{
 			Error: ErrorResponseError{
 				Code:    "NOT_FOUND",
@@ -38,25 +32,6 @@ func (s *UsersAPIService) UsersSetIsActivePost(ctx context.Context, req UsersSet
 		}), nil
 	}
 
-	err = storage.CreateOrUpdateUser(ctx, transaction, req.UserId, storageUser.Username, storageUser.TeamName, req.IsActive)
-	if err != nil {
-		if strings.Contains(err.Error(), "value too long") {
-			return Response(400, ErrorResponse{
-				Error: ErrorResponseError{
-					Code:    "VALUE_TOO_LONG",
-					Message: "user_id too long, maximum 100 characters",
-				},
-			}), nil
-		}
-		return Response(500, nil), err
-	}
-
-	updatedStorageUser, err := storage.GetUser(ctx, transaction, req.UserId)
-	if err != nil {
-		return Response(500, nil), err
-	}
-
-	err = transaction.Commit()
 	if err != nil {
 		return Response(500, nil), err
 	}

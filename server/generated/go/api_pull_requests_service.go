@@ -3,8 +3,8 @@ package openapi
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"math/rand"
-	"strings"
 
 	"github.com/BleSSSeDDD/reviewer-assignment/server/internal/storage"
 )
@@ -27,6 +27,9 @@ func (s *PullRequestsAPIService) PullRequestCreatePost(ctx context.Context, pull
 
 	authorUser, err := storage.GetUser(ctx, transaction, pullRequestCreatePostRequest.AuthorId)
 	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return Response(500, nil), err
+		}
 		return Response(404, ErrorResponse{
 			Error: ErrorResponseError{
 				Code:    "NOT_FOUND",
@@ -37,12 +40,7 @@ func (s *PullRequestsAPIService) PullRequestCreatePost(ctx context.Context, pull
 
 	teamMembers, err := storage.GetTeamWithMembers(ctx, transaction, authorUser.TeamName)
 	if err != nil {
-		return Response(404, ErrorResponse{
-			Error: ErrorResponseError{
-				Code:    "NOT_FOUND",
-				Message: "author team not found",
-			},
-		}), nil
+		return Response(500, nil), err
 	}
 
 	var availableReviewers []storage.StorageUser
@@ -68,7 +66,7 @@ func (s *PullRequestsAPIService) PullRequestCreatePost(ctx context.Context, pull
 		pullRequestCreatePostRequest.AuthorId,
 	)
 	if err != nil {
-		if strings.Contains(err.Error(), "duplicate key") {
+		if storage.IsDuplicate(err) {
 			return Response(409, ErrorResponse{
 				Error: ErrorResponseError{
 					Code:    "PR_EXISTS",
@@ -76,7 +74,7 @@ func (s *PullRequestsAPIService) PullRequestCreatePost(ctx context.Context, pull
 				},
 			}), nil
 		}
-		if strings.Contains(err.Error(), "value too long") {
+		if storage.IsValueTooLong(err) {
 			return Response(400, ErrorResponse{
 				Error: ErrorResponseError{
 					Code:    "VALUE_TOO_LONG",
@@ -131,6 +129,9 @@ func (s *PullRequestsAPIService) PullRequestMergePost(ctx context.Context, pullR
 
 	storagePullRequest, err := storage.GetPullRequest(ctx, transaction, pullRequestMergePostRequest.PullRequestId)
 	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return Response(500, nil), err
+		}
 		return Response(404, ErrorResponse{
 			Error: ErrorResponseError{
 				Code:    "NOT_FOUND",
@@ -214,6 +215,9 @@ func (s *PullRequestsAPIService) PullRequestReassignPost(ctx context.Context, pu
 
 	storagePullRequest, err := storage.GetPullRequest(ctx, transaction, pullRequestReassignPostRequest.PullRequestId)
 	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return Response(500, nil), err
+		}
 		return Response(404, ErrorResponse{
 			Error: ErrorResponseError{
 				Code:    "NOT_FOUND",
@@ -247,6 +251,9 @@ func (s *PullRequestsAPIService) PullRequestReassignPost(ctx context.Context, pu
 
 	oldReviewerUser, err := storage.GetUser(ctx, transaction, pullRequestReassignPostRequest.OldUserId)
 	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return Response(500, nil), err
+		}
 		return Response(404, ErrorResponse{
 			Error: ErrorResponseError{
 				Code:    "NOT_FOUND",

@@ -14,15 +14,29 @@ import (
 	"github.com/BleSSSeDDD/reviewer-assignment/server/internal/storage"
 )
 
+func handleError(w http.ResponseWriter, r *http.Request, err error, result *openapi.ImplResponse) {
+	if result != nil && result.Code >= 500 {
+		log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
+		_ = openapi.EncodeJSONResponse(openapi.ErrorResponse{
+			Error: openapi.ErrorResponseError{
+				Code:    "INTERNAL_ERROR",
+				Message: "internal server error",
+			},
+		}, &result.Code, w)
+		return
+	}
+	openapi.DefaultErrorHandler(w, r, err, result)
+}
+
 func setupRouter(db *sql.DB) http.Handler {
 	PullRequestsAPIService := openapi.NewPullRequestsAPIService(db)
-	PullRequestsAPIController := openapi.NewPullRequestsAPIController(PullRequestsAPIService)
+	PullRequestsAPIController := openapi.NewPullRequestsAPIController(PullRequestsAPIService, openapi.WithPullRequestsAPIErrorHandler(handleError))
 
 	TeamsAPIService := openapi.NewTeamsAPIService(db)
-	TeamsAPIController := openapi.NewTeamsAPIController(TeamsAPIService)
+	TeamsAPIController := openapi.NewTeamsAPIController(TeamsAPIService, openapi.WithTeamsAPIErrorHandler(handleError))
 
 	UsersAPIService := openapi.NewUsersAPIService(db)
-	UsersAPIController := openapi.NewUsersAPIController(UsersAPIService)
+	UsersAPIController := openapi.NewUsersAPIController(UsersAPIService, openapi.WithUsersAPIErrorHandler(handleError))
 
 	return openapi.NewRouter(PullRequestsAPIController, TeamsAPIController, UsersAPIController)
 }
@@ -40,9 +54,9 @@ func main() {
 		}
 	}
 	if err != nil {
-		log.Printf("Server could not connect to db")
-		return
+		log.Fatalf("Server could not connect to db: %v", err)
 	}
+	defer db.Close()
 
 	stop := make(chan os.Signal, 1)                    // канал для грейсфул шатдауна
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM) // сигтерм для докера
@@ -53,8 +67,9 @@ func main() {
 
 	router := setupRouter(db)
 	server := &http.Server{
-		Addr:    ":8080",
-		Handler: router,
+		Addr:              ":8080",
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
 	}
 
 	// запуск в горутине чтобы можно было дальше в мейне ждать сигналы для завершения программы
@@ -69,16 +84,16 @@ func main() {
 	case <-stop:
 		log.Println("Received shutdown signal")
 	case err := <-serverError:
-		log.Printf("Server error: %v\n", err)
+		log.Fatalf("Server error: %v", err)
 	}
 
 	log.Println("Shutting down server...")
 
-	if err := server.Shutdown(context.Background()); err != nil {
-		server.Shutdown(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := server.Shutdown(ctx); err != nil {
 		log.Printf("Shutdown error: %v", err)
-	} else {
-		log.Println("Server stopped gracefully")
+		server.Close()
 	}
 
 	log.Println("Server stopped")

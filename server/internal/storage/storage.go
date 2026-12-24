@@ -3,12 +3,13 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"time"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 )
 
 // интерфейс нужен, потому что мы иногда используем функции вне транзакций, например с функцией
@@ -71,6 +72,16 @@ func InitDB() (db *sql.DB, err error) {
 	return db, nil
 }
 
+func IsDuplicate(err error) bool {
+	var pgErr *pq.Error
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+func IsValueTooLong(err error) bool {
+	var pgErr *pq.Error
+	return errors.As(err, &pgErr) && pgErr.Code == "22001"
+}
+
 // создает команду если её нет, если есть возвращает ошибку
 func CreateTeam(ctx context.Context, db someSqlQuery, teamName string) error {
 	_, err := db.ExecContext(ctx, `
@@ -112,6 +123,16 @@ func CreateOrUpdateUser(ctx context.Context, db someSqlQuery, userId, userName, 
             is_active = EXCLUDED.is_active
     `, userId, userName, teamName, isActive)
 	return err
+}
+
+func SetUserActive(ctx context.Context, db someSqlQuery, userId string, active bool) (StorageUser, error) {
+	var user StorageUser
+	err := db.QueryRowContext(ctx, `
+        UPDATE users SET is_active = $2
+        WHERE user_id = $1
+        RETURNING user_id, user_name, is_active, team_name
+    `, userId, active).Scan(&user.UserId, &user.Username, &user.IsActive, &user.TeamName)
+	return user, err
 }
 
 // ищет в бд юзера, потом его пул реквсты и возвращает их слайс и ошибку, если что-то пошло не так
