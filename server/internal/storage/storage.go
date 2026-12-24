@@ -48,9 +48,9 @@ func InitDB() (db *sql.DB, err error) {
 	}
 
 	connect := fmt.Sprintf(
-		"host=%s port=%s user=%s password=%s dbname=%s sslmode=disable",
+		"host=%s port=%s user=%s dbname=%s sslmode=disable binary_parameters=yes password=%s",
 		os.Getenv("DB_HOST"), port, os.Getenv("DB_USER"),
-		os.Getenv("DB_PASSWORD"), os.Getenv("DB_NAME"),
+		os.Getenv("DB_NAME"), os.Getenv("DB_PASSWORD"),
 	)
 
 	log.Printf("Connecting to DB: host=%s, dbname=%s, user=%s",
@@ -61,6 +61,11 @@ func InitDB() (db *sql.DB, err error) {
 		log.Printf("SQL Open error: %v", err)
 		return nil, fmt.Errorf("cant open db: %v", err)
 	}
+
+	// Сохраняем соединения между короткими транзакциями.
+	db.SetMaxOpenConns(24)
+	db.SetMaxIdleConns(24)
+	db.SetConnMaxIdleTime(5 * time.Minute)
 
 	if err := db.Ping(); err != nil {
 		db.Close()
@@ -188,12 +193,12 @@ func GetTeamWithMembers(ctx context.Context, db someSqlQuery, teamName string) (
 }
 
 // создает пул реквест если его нет, если есть то ошибка
-func CreatePullRequest(ctx context.Context, db someSqlQuery, pullRequestId, title, authorId string) error {
-	_, err := db.ExecContext(ctx, `
-        INSERT INTO pull_requests (request_id, title, user_id, status) 
+func CreatePullRequest(ctx context.Context, db someSqlQuery, pullRequestId, title, authorId string) (StoragePullRequest, error) {
+	return scanPullRequest(db.QueryRowContext(ctx, `
+        INSERT INTO pull_requests (request_id, title, user_id, status)
         VALUES ($1, $2, $3, 'OPEN')
-    `, pullRequestId, title, authorId)
-	return err
+        RETURNING request_id, title, user_id, status, created_at, merged_at
+    `, pullRequestId, title, authorId))
 }
 
 // добавляет ревьюера к пул реквесту, если уже есть то ошибка
@@ -207,33 +212,27 @@ func AddReviewerToPR(ctx context.Context, db someSqlQuery, pullRequestId, review
 
 // Блокируем PR до конца транзакции, чтобы merge и reassign не меняли его одновременно.
 func GetPullRequest(ctx context.Context, db someSqlQuery, pullRequestId string) (StoragePullRequest, error) {
-	var pullRequest StoragePullRequest
-	err := db.QueryRowContext(ctx, `
+	return scanPullRequest(db.QueryRowContext(ctx, `
         SELECT request_id, title, user_id, status, created_at, merged_at
         FROM pull_requests
         WHERE request_id = $1
         FOR UPDATE
-    `, pullRequestId).Scan(&pullRequest.PullRequestId, &pullRequest.PullRequestName, &pullRequest.AuthorId, &pullRequest.Status, &pullRequest.CreatedAt, &pullRequest.MergedAt)
-	return pullRequest, err
+    `, pullRequestId))
 }
 
-// обновляет статус пул реквеста, если его нет то ошибка
-func UpdatePRStatus(ctx context.Context, db someSqlQuery, pullRequestId, status string) error {
-	if status == "MERGED" {
-		_, err := db.ExecContext(ctx, `
-            UPDATE pull_requests 
-            SET status = $1, merged_at = NOW()
-            WHERE request_id = $2
-        `, status, pullRequestId)
-		return err
-	}
+func scanPullRequest(row *sql.Row) (StoragePullRequest, error) {
+	var pr StoragePullRequest
+	err := row.Scan(&pr.PullRequestId, &pr.PullRequestName, &pr.AuthorId, &pr.Status, &pr.CreatedAt, &pr.MergedAt)
+	return pr, err
+}
 
-	_, err := db.ExecContext(ctx, `
-        UPDATE pull_requests 
-        SET status = $1 
-        WHERE request_id = $2
-    `, status, pullRequestId)
-	return err
+func MergePullRequest(ctx context.Context, db someSqlQuery, pullRequestId string) (StoragePullRequest, error) {
+	return scanPullRequest(db.QueryRowContext(ctx, `
+        UPDATE pull_requests
+        SET status = 'MERGED', merged_at = NOW()
+        WHERE request_id = $1
+        RETURNING request_id, title, user_id, status, created_at, merged_at
+    `, pullRequestId))
 }
 
 // получает всех ревьюеров пул реквеста, если пул реквеста нет то пустой слайс
@@ -259,19 +258,11 @@ func GetPRReviewers(ctx context.Context, db someSqlQuery, pullRequestId string) 
 	return reviewers, rows.Err()
 }
 
-// удаляет ревьюера из пул реквеста и добавляет нового
+// Меняем ревьюера в той же транзакции, которая блокирует PR.
 func ReplacePRReviewer(ctx context.Context, db someSqlQuery, pullRequestId, oldReviewerId, newReviewerId string) error {
 	_, err := db.ExecContext(ctx, `
-        DELETE FROM pull_requests_reviewers 
+        UPDATE pull_requests_reviewers SET reviewer_id = $3
         WHERE request_id = $1 AND reviewer_id = $2
-    `, pullRequestId, oldReviewerId)
-	if err != nil {
-		return err
-	}
-
-	_, err = db.ExecContext(ctx, `
-        INSERT INTO pull_requests_reviewers (request_id, reviewer_id) 
-        VALUES ($1, $2)
-    `, pullRequestId, newReviewerId)
+    `, pullRequestId, oldReviewerId, newReviewerId)
 	return err
 }

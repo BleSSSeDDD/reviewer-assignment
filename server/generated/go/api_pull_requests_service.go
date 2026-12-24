@@ -60,7 +60,7 @@ func (s *PullRequestsAPIService) PullRequestCreatePost(ctx context.Context, pull
 		selectedReviewers = availableReviewers[:count]
 	}
 
-	err = storage.CreatePullRequest(ctx, transaction,
+	createdPullRequest, err := storage.CreatePullRequest(ctx, transaction,
 		pullRequestCreatePostRequest.PullRequestId,
 		pullRequestCreatePostRequest.PullRequestName,
 		pullRequestCreatePostRequest.AuthorId,
@@ -92,11 +92,6 @@ func (s *PullRequestsAPIService) PullRequestCreatePost(ctx context.Context, pull
 			return Response(500, nil), err
 		}
 		assignedReviewerIds = append(assignedReviewerIds, reviewer.UserId)
-	}
-
-	createdPullRequest, err := storage.GetPullRequest(ctx, transaction, pullRequestCreatePostRequest.PullRequestId)
-	if err != nil {
-		return Response(500, nil), err
 	}
 
 	err = transaction.Commit()
@@ -140,35 +135,12 @@ func (s *PullRequestsAPIService) PullRequestMergePost(ctx context.Context, pullR
 		}), nil
 	}
 
-	if storagePullRequest.Status == "MERGED" {
-		reviewers, err := storage.GetPRReviewers(ctx, transaction, storagePullRequest.PullRequestId)
+	mergedPullRequest := storagePullRequest
+	if storagePullRequest.Status != "MERGED" {
+		mergedPullRequest, err = storage.MergePullRequest(ctx, transaction, storagePullRequest.PullRequestId)
 		if err != nil {
 			return Response(500, nil), err
 		}
-
-		openapiPullRequest := PullRequest{
-			PullRequestId:     storagePullRequest.PullRequestId,
-			PullRequestName:   storagePullRequest.PullRequestName,
-			AuthorId:          storagePullRequest.AuthorId,
-			Status:            storagePullRequest.Status,
-			AssignedReviewers: reviewers,
-			CreatedAt:         storagePullRequest.CreatedAt,
-			MergedAt:          storagePullRequest.MergedAt,
-		}
-
-		return Response(200, PullRequestCreatePost201Response{
-			Pr: openapiPullRequest,
-		}), nil
-	}
-
-	err = storage.UpdatePRStatus(ctx, transaction, pullRequestMergePostRequest.PullRequestId, "MERGED")
-	if err != nil {
-		return Response(500, nil), err
-	}
-
-	mergedPullRequest, err := storage.GetPullRequest(ctx, transaction, pullRequestMergePostRequest.PullRequestId)
-	if err != nil {
-		return Response(500, nil), err
 	}
 
 	reviewers, err := storage.GetPRReviewers(ctx, transaction, mergedPullRequest.PullRequestId)

@@ -11,4 +11,4 @@ API доступен на `http://localhost:8080`. Сначала создайт
 Форматы запросов и ответов — в [openapi.yml](openapi.yml).
 
 Compose собирает сервис из текущего кода и запускает его с PostgreSQL.
-[k6 в Docker](test-results.md) · 10 VU/30с · 984 запроса/с, p95 25мс, ошибок 0/29 876.
+[k6 в Docker](test-results.md) · 30 VU · 771→3110 RPS, p95 82,6→17,9 мс.
