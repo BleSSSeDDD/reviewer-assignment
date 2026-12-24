@@ -35,3 +35,4 @@ CREATE TABLE pull_requests_reviewers(
 -- переназначения ревьюеров
 -- особенно хорошо будет заметна разница, когда в командах будет по 100+ пользователей
 CREATE INDEX idx_users_team_active ON users(team_name, is_active);
+CREATE INDEX idx_reviewers_user ON pull_requests_reviewers(reviewer_id);

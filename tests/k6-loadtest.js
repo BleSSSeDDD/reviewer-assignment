@@ -1,61 +1,65 @@
 import http from 'k6/http';
 import { check } from 'k6';
+import { Trend } from 'k6/metrics';
 
-const BASE_URL = 'http://host.docker.internal:8080';
+const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
+const headers = { 'Content-Type': 'application/json' };
+const create = new Trend('create_pr', true);
+const reassign = new Trend('reassign_pr', true);
+const merge = new Trend('merge_pr', true);
+const reviews = new Trend('get_review', true);
 
 export const options = {
-  stages: [
-    { duration: '3s', target: 1000 }, 
-    { duration: '30s', target: 1000 }, 
-  ],
+  vus: Number(__ENV.VUS || 10),
+  duration: __ENV.DURATION || '30s',
+  summaryTrendStats: ['med', 'p(95)', 'p(99)', 'max'],
   thresholds: {
-    http_req_failed: ['rate<0.9'],   
-    http_req_duration: ['p(95)<6000'], 
+    checks: ['rate==1'],
+    http_req_failed: ['rate==0'],
   },
 };
 
+function post(path, body, metric) {
+  const res = http.post(BASE_URL + path, JSON.stringify(body), { headers });
+  if (metric) metric.add(res.timings.duration);
+  return res;
+}
+
 export default function() {
-  const randomTeamNum = Math.floor(Math.random() * 20) + 1;
-  const randomUserNum = Math.floor(Math.random() * 200) + 1;
-  
-  const randomTeam = `team${randomTeamNum}`;
-  const randomUser = `user${randomUserNum}`;
-
-  http.get(`${BASE_URL}/team/get?team_name=${randomTeam}`);
-  
-  http.get(`${BASE_URL}/users/getReview?user_id=${randomUser}`);
-  
-  const prId = `pr_${Date.now()}_${Math.random().toString(36).substr(2, 9)}_${__VU}`;
-  const payload = {
-    pull_request_id: prId,
-    pull_request_name: `KILL_SWITCH_${prId}`,
-    author_id: randomUser
+  const id = `load_${Date.now()}_${__VU}_${__ITER}`;
+  const users = ['author', 'a', 'b', 'c'].map((name) => `${name}_${id}`);
+  const team = {
+    team_name: id,
+    members: users.map((user_id) => ({ user_id, username: user_id, is_active: true })),
   };
-  http.post(`${BASE_URL}/pullRequest/create`, JSON.stringify(payload), {
-    headers: { 'Content-Type': 'application/json' }
-  });
-  
-  const activePayload = {
-    user_id: randomUser,
-    is_active: Math.random() > 0.5
-  };
-  http.post(`${BASE_URL}/users/setIsActive`, JSON.stringify(activePayload), {
-    headers: { 'Content-Type': 'application/json' }
-  });
-  
-  http.post(`${BASE_URL}/pullRequest/merge`, JSON.stringify({
-    pull_request_id: `pr_team${randomTeamNum}_1`
-  }), {
-    headers: { 'Content-Type': 'application/json' }
+  let res = post('/team/add', team);
+  if (!check(res, { 'команда создана': (r) => r.status === 201 })) return;
+
+  res = http.get(`${BASE_URL}/team/get?team_name=${id}`, { tags: { name: 'GET /team/get' } });
+  check(res, { 'в команде четыре человека': (r) => r.status === 200 && r.json('members').length === 4 });
+
+  const pr = { pull_request_id: id };
+  res = post('/pullRequest/create', { ...pr, pull_request_name: 'Load test', author_id: users[0] }, create);
+  if (!check(res, { 'PR создан': (r) => r.status === 201 })) return;
+  const ids = res.json('pr.assigned_reviewers');
+  if (!check(ids, {
+    'назначены два ревьюера': (v) => Array.isArray(v) && v.length === 2 &&
+      v[0] !== v[1] && v.every((user) => users.slice(1).includes(user)),
+  })) return;
+
+  const replacement = users.slice(1).find((user) => !ids.includes(user));
+  res = post('/pullRequest/reassign', { ...pr, old_user_id: ids[0] }, reassign);
+  check(res, { 'замена ревьюера': (r) => r.status === 200 && r.json('replaced_by') === replacement });
+
+  res = http.get(`${BASE_URL}/users/getReview?user_id=${replacement}`, { tags: { name: 'GET /users/getReview' } });
+  reviews.add(res.timings.duration);
+  check(res, { 'PR виден новому ревьюеру': (r) =>
+    r.status === 200 && r.json('pull_requests.0.pull_request_id') === id,
   });
 
-  http.post(`${BASE_URL}/pullRequest/reassign`, JSON.stringify({
-    pull_request_id: `pr_team${randomTeamNum}_1`,
-    old_user_id: randomUser
-  }), {
-    headers: { 'Content-Type': 'application/json' }
-  });
+  res = post('/users/setIsActive', { user_id: ids[0], is_active: false });
+  check(res, { 'смена статуса': (r) => r.status === 200 && r.json('user.is_active') === false });
 
-  http.get(`${BASE_URL}/team/get?team_name=${randomTeam}`);
-  http.get(`${BASE_URL}/users/getReview?user_id=${randomUser}`);
+  res = post('/pullRequest/merge', pr, merge);
+  check(res, { 'PR слит': (r) => r.status === 200 && r.json('pr.status') === 'MERGED' });
 }
