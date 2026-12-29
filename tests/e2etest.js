@@ -68,11 +68,39 @@ export default function() {
     ],
   };
   
+  const duplicate = http.post(`${BASE_URL}/team/add`, JSON.stringify({
+    ...teamPayload,
+    members: [...teamPayload.members, { ...teamPayload.members[0], is_active: false }],
+  }), { headers, responseCallback: http.expectedStatuses(400) });
+  check(duplicate, {
+    'повторный user_id отклонён до создания команды': (r) =>
+      r.status === 400 && r.json('error.code') === 'DUPLICATE_MEMBER',
+  });
+
   let res = http.post(`${BASE_URL}/team/add`, JSON.stringify(teamPayload), { headers });
   check(res, { 'создание команды': (r) => r.status === 201 });
   
   res = http.get(`${BASE_URL}/team/get?team_name=${teamPayload.team_name}`);
   check(res, { 'получение команды': (r) => r.status === 200 });
+
+  const transfer = {
+    team_name: `transfer_${timestamp}`,
+    members: [
+      { user_id: reviewer, username: 'Alice, "QA"', is_active: false },
+      { user_id: `extra_${timestamp}`, username: 'x'.repeat(101), is_active: true },
+    ],
+  };
+  res = http.post(`${BASE_URL}/team/add`, JSON.stringify(transfer), {
+    headers, responseCallback: http.expectedStatuses(400),
+  });
+  check(res, { 'ошибка в конце списка участников': (r) =>
+    r.status === 400 && r.json('error.code') === 'VALUE_TOO_LONG',
+  });
+  res = http.get(`${BASE_URL}/team/get?team_name=${teamPayload.team_name}`);
+  check(res, { 'неудачный перенос сохранил исходного участника': (r) =>
+    r.status === 200 && r.json('members').some((m) =>
+      m.user_id === reviewer && m.username === 'E2E_User2' && m.is_active),
+  });
   
   const emptyTeam = { team_name: `empty_${timestamp}`, members: [] };
   res = http.post(`${BASE_URL}/team/add`, JSON.stringify(emptyTeam), { headers });
@@ -161,6 +189,16 @@ export default function() {
   
   res = http.post(`${BASE_URL}/team/add`, JSON.stringify(teamPayload), conflict);
   check(res, { 'ошибка дублирования команды': (r) => r.status === 409 });
+
+  transfer.members[1].username = 'Иван';
+  res = http.post(`${BASE_URL}/team/add`, JSON.stringify(transfer), { headers });
+  check(res, { 'повторный перенос после исправления': (r) => r.status === 201 });
+  res = http.get(`${BASE_URL}/team/get?team_name=${transfer.team_name}`);
+  check(res, { 'новые и обновлённые участники сохранили свои имена и статусы': (r) =>
+    r.status === 200 && r.json('members').length === 2 && transfer.members.every((want) =>
+      r.json('members').some((m) => m.user_id === want.user_id &&
+        m.username === want.username && m.is_active === want.is_active)),
+  });
   
   res = http.get(`${BASE_URL}/team/get?team_name=nonexistent_team`, notFound);
   check(res, { 'ошибка несуществующей команды': (r) => r.status === 404 });

@@ -38,6 +38,8 @@ components:
               type: string
               enum:
                 - TEAM_EXISTS
+                - DUPLICATE_MEMBER
+                - VALUE_TOO_LONG
                 - PR_EXISTS
                 - PR_MERGED
                 - NOT_ASSIGNED
@@ -67,6 +69,7 @@ components:
           type: string
         members:
           type: array
+          description: В пределах одной команды user_id каждого участника должен быть уникальным.
           items:
             $ref: '#/components/schemas/TeamMember'
     User:
@@ -162,7 +165,7 @@ paths:
                       username: Bob
                       is_active: true
         '400':
-          description: Некорректный запрос или превышена длина поля
+          description: Некорректный запрос, повторяющийся user_id или превышена длина поля
         '422':
           description: Отсутствует обязательное поле команды или участника
         '409':

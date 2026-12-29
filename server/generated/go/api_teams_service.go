@@ -21,6 +21,25 @@ func NewTeamsAPIService(db *sql.DB) *TeamsAPIService {
 
 // TeamAddPost - Создать команду с участниками (создаёт/обновляет пользователей)
 func (s *TeamsAPIService) TeamAddPost(ctx context.Context, team Team) (ImplResponse, error) {
+	seen := make(map[string]bool, len(team.Members))
+	users := make([]storage.StorageUser, 0, len(team.Members))
+	for _, member := range team.Members {
+		if seen[member.UserId] {
+			return Response(400, ErrorResponse{
+				Error: ErrorResponseError{
+					Code:    "DUPLICATE_MEMBER",
+					Message: "user_id must be unique within the team",
+				},
+			}), nil
+		}
+		seen[member.UserId] = true
+		users = append(users, storage.StorageUser{
+			UserId:   member.UserId,
+			Username: member.Username,
+			IsActive: *member.IsActive,
+		})
+	}
+
 	transaction, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Response(500, nil), err
@@ -48,20 +67,17 @@ func (s *TeamsAPIService) TeamAddPost(ctx context.Context, team Team) (ImplRespo
 		return Response(500, nil), err
 	}
 
-	for _, member := range team.Members {
-		err = storage.CreateOrUpdateUser(ctx, transaction, member.UserId, member.Username, team.TeamName, *member.IsActive)
-		if err != nil {
-			if storage.IsValueTooLong(err) {
-				return Response(400, ErrorResponse{
-					Error: ErrorResponseError{
-						Code:    "VALUE_TOO_LONG",
-						Message: "user_id or username too long, maximum 100 characters",
-					},
-				}), nil
-			}
-			return Response(500, nil), err
+	err = storage.CreateOrUpdateUsers(ctx, transaction, team.TeamName, users)
+	if err != nil {
+		if storage.IsValueTooLong(err) {
+			return Response(400, ErrorResponse{
+				Error: ErrorResponseError{
+					Code:    "VALUE_TOO_LONG",
+					Message: "user_id or username too long, maximum 100 characters",
+				},
+			}), nil
 		}
-
+		return Response(500, nil), err
 	}
 
 	err = transaction.Commit()

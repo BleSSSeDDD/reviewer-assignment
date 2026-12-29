@@ -32,6 +32,28 @@ func TestMissingActivityFlag(t *testing.T) {
 	}
 }
 
+func TestDuplicateTeamMember(t *testing.T) {
+	db, err := sql.Open("postgres", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	body := `{"team_name":"qa","members":[
+		{"user_id":"u1","username":"Alice","is_active":true},
+		{"user_id":"u1","username":"Bob","is_active":false}
+	]}`
+	rec := httptest.NewRecorder()
+	setupRouter(db).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/team/add", strings.NewReader(body)))
+	var response openapi.ErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusBadRequest || response.Error.Code != "DUPLICATE_MEMBER" {
+		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestDatabaseErrorResponse(t *testing.T) {
 	db, err := sql.Open("postgres", "")
 	if err != nil {

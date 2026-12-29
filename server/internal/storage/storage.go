@@ -117,16 +117,28 @@ func GetUser(ctx context.Context, db someSqlQuery, userId string) (StorageUser, 
 	return user, err
 }
 
-// создает пользователя, если он уже есть, но переназначается в другую команду, то ему можно поменять все поля кроме айди
-func CreateOrUpdateUser(ctx context.Context, db someSqlQuery, userId, userName, teamName string, isActive bool) error {
+func CreateOrUpdateUsers(ctx context.Context, db someSqlQuery, teamName string, users []StorageUser) error {
+	if len(users) == 0 {
+		return nil
+	}
+	ids := make([]string, len(users))
+	names := make([]string, len(users))
+	active := make([]bool, len(users))
+	for i, user := range users {
+		ids[i], names[i], active[i] = user.UserId, user.Username, user.IsActive
+	}
+
+	// При пересечении команд блокируем пользователей в одном порядке.
 	_, err := db.ExecContext(ctx, `
-        INSERT INTO users (user_id, user_name, team_name, is_active) 
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT (user_id) DO UPDATE SET 
+        INSERT INTO users (user_id, user_name, team_name, is_active)
+        SELECT id, name, $1, active
+        FROM unnest($2::text[], $3::text[], $4::boolean[]) AS member(id, name, active)
+        ORDER BY id
+        ON CONFLICT (user_id) DO UPDATE SET
             user_name = EXCLUDED.user_name,
             team_name = EXCLUDED.team_name,
             is_active = EXCLUDED.is_active
-    `, userId, userName, teamName, isActive)
+    `, teamName, pq.Array(ids), pq.Array(names), pq.Array(active))
 	return err
 }
 
