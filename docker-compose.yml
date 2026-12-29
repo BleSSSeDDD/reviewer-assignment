@@ -28,6 +28,10 @@ services:
       - DB_NAME=reviewer-assignment
       - DB_USER=postgres
       - DB_PASSWORD=12345678
+      - GITHUB_WEBHOOK_SECRET
+      - REVIEWER_GITHUB_TOKEN
+      - GITHUB_REPOSITORY
+      - REVIEWERS_JSON
     depends_on:
       postgres:
         condition: service_healthy

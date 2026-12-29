@@ -1,4 +1,9 @@
 tests
+.git
+.env*
+.github
+*.exe
+action.yml
 .dockerignore
 .gitignore
 docker-compose.yml

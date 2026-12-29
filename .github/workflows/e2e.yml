@@ -20,6 +20,10 @@ jobs:
       - run: go test -race ./...
       - name: Start PostgreSQL and API
         run: docker compose up --build --wait --wait-timeout 90
+      - name: Check webhook delivery against PostgreSQL
+        env:
+          REVIEWER_TEST_DSN: postgres://postgres:12345678@127.0.0.1:5432/reviewer-assignment?sslmode=disable
+        run: go test -race -count=1 -run TestWebhookDelivery ./server/internal/github
       - name: Run k6 checks
         run: |
           docker run --rm --network host \

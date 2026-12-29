@@ -1,0 +1,29 @@
+name: Assign PR reviewers
+description: Select reviewers by changed files and outstanding review requests
+inputs:
+  token:
+    description: GitHub token for this repository
+    required: true
+  reviewers:
+    description: JSON map of allowed GitHub logins to paths. Empty disables assignments.
+    required: false
+    default: ''
+  dry-run:
+    description: Set to false to request reviews
+    required: false
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+    - shell: bash
+      run: go build -C "$GITHUB_ACTION_PATH" -o "$RUNNER_TEMP/reviewers" ./server/cmd/reviewers
+    - shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        REVIEWERS_JSON: ${{ inputs.reviewers }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: '"$RUNNER_TEMP/reviewers"'

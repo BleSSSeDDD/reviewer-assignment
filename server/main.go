@@ -11,7 +11,9 @@ import (
 	"time"
 
 	openapi "github.com/BleSSSeDDD/reviewer-assignment/server/generated/go"
+	"github.com/BleSSSeDDD/reviewer-assignment/server/internal/github"
 	"github.com/BleSSSeDDD/reviewer-assignment/server/internal/storage"
+	"github.com/gorilla/mux"
 )
 
 func handleError(w http.ResponseWriter, r *http.Request, err error, result *openapi.ImplResponse) {
@@ -28,7 +30,7 @@ func handleError(w http.ResponseWriter, r *http.Request, err error, result *open
 	openapi.DefaultErrorHandler(w, r, err, result)
 }
 
-func setupRouter(db *sql.DB) http.Handler {
+func setupRouter(db *sql.DB) *mux.Router {
 	PullRequestsAPIService := openapi.NewPullRequestsAPIService(db)
 	PullRequestsAPIController := openapi.NewPullRequestsAPIController(PullRequestsAPIService, openapi.WithPullRequestsAPIErrorHandler(handleError))
 
@@ -66,6 +68,18 @@ func main() {
 	log.Printf("Server starting")
 
 	router := setupRouter(db)
+	if secret := os.Getenv("GITHUB_WEBHOOK_SECRET"); secret != "" {
+		client, err := github.NewClient(os.Getenv("REVIEWER_GITHUB_TOKEN"), os.Getenv("GITHUB_REPOSITORY"), os.Getenv("REVIEWERS_JSON"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		hook, err := github.NewWebhook(context.Background(), db, client, secret)
+		if err != nil {
+			log.Fatal(err)
+		}
+		router.Handle("/github/webhook", hook).Methods(http.MethodPost)
+		router.HandleFunc("/github/stats", hook.Stats).Methods(http.MethodGet)
+	}
 	server := &http.Server{
 		Addr:              ":8080",
 		Handler:           router,
