@@ -74,3 +74,24 @@ func TestDatabaseErrorResponse(t *testing.T) {
 		t.Fatalf("unexpected response: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestInvalidReviewPagination(t *testing.T) {
+	db, err := sql.Open("postgres", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	router := setupRouter(db)
+	for _, params := range []string{
+		"limit=", "limit=0", "limit=101", "limit=abc", "limit=1&limit=2",
+		"offset=0", "limit=1&offset=", "limit=1&offset=-1", "limit=1&offset=0&offset=2",
+		"limit=1&offset=9223372036854775808",
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/users/getReview?user_id=u1&"+params, nil)
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: got %d %s", params, rec.Code, rec.Body.String())
+		}
+	}
+}

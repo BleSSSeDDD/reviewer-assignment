@@ -12,7 +12,9 @@ package openapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -127,7 +129,22 @@ func (c *UsersAPIController) UsersGetReviewGet(w http.ResponseWriter, r *http.Re
 		c.errorHandler(w, r, &RequiredError{Field: "user_id"}, nil)
 		return
 	}
-	result, err := c.service.UsersGetReviewGet(r.Context(), userIdParam)
+	var limit, offset int64
+	if query.Has("limit") {
+		limit, err = strconv.ParseInt(query.Get("limit"), 10, 64)
+		if err != nil || len(query["limit"]) != 1 || limit < 1 || limit > 100 {
+			c.errorHandler(w, r, &ParsingError{Param: "limit", Err: errors.New("expected an integer from 1 to 100")}, nil)
+			return
+		}
+	}
+	if query.Has("offset") {
+		offset, err = strconv.ParseInt(query.Get("offset"), 10, 64)
+		if err != nil || len(query["offset"]) != 1 || offset < 0 || limit == 0 {
+			c.errorHandler(w, r, &ParsingError{Param: "offset", Err: errors.New("expected a nonnegative integer with limit")}, nil)
+			return
+		}
+	}
+	result, err := c.service.UsersGetReviewGet(r.Context(), userIdParam, limit, offset)
 	// If an error occurred, encode the error with the status code
 	if err != nil {
 		c.errorHandler(w, r, err, &result)

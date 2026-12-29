@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"math/rand"
+	"slices"
 
 	"github.com/BleSSSeDDD/reviewer-assignment/server/internal/storage"
 )
@@ -38,28 +38,6 @@ func (s *PullRequestsAPIService) PullRequestCreatePost(ctx context.Context, pull
 		}), nil
 	}
 
-	teamMembers, err := storage.GetTeamWithMembers(ctx, transaction, authorUser.TeamName)
-	if err != nil {
-		return Response(500, nil), err
-	}
-
-	var availableReviewers []storage.StorageUser
-	for _, member := range teamMembers {
-		if member.UserId != authorUser.UserId && member.IsActive {
-			availableReviewers = append(availableReviewers, member)
-		}
-	}
-
-	var selectedReviewers []storage.StorageUser
-	if len(availableReviewers) > 0 {
-		rand.Shuffle(len(availableReviewers), func(i, j int) {
-			availableReviewers[i], availableReviewers[j] = availableReviewers[j], availableReviewers[i]
-		})
-
-		count := min(2, len(availableReviewers))
-		selectedReviewers = availableReviewers[:count]
-	}
-
 	createdPullRequest, err := storage.CreatePullRequest(ctx, transaction,
 		pullRequestCreatePostRequest.PullRequestId,
 		pullRequestCreatePostRequest.PullRequestName,
@@ -85,13 +63,12 @@ func (s *PullRequestsAPIService) PullRequestCreatePost(ctx context.Context, pull
 		return Response(500, nil), err
 	}
 
-	assignedReviewerIds := make([]string, 0)
-	for _, reviewer := range selectedReviewers {
-		err = storage.AddReviewerToPR(ctx, transaction, pullRequestCreatePostRequest.PullRequestId, reviewer.UserId)
-		if err != nil {
-			return Response(500, nil), err
-		}
-		assignedReviewerIds = append(assignedReviewerIds, reviewer.UserId)
+	assignedReviewerIds, err := storage.PickReviewers(ctx, transaction, authorUser.TeamName, []string{authorUser.UserId}, 2)
+	if err != nil {
+		return Response(500, nil), err
+	}
+	if err := storage.AddReviewersToPR(ctx, transaction, createdPullRequest.PullRequestId, assignedReviewerIds); err != nil {
+		return Response(500, nil), err
 	}
 
 	err = transaction.Commit()
@@ -168,15 +145,6 @@ func (s *PullRequestsAPIService) PullRequestMergePost(ctx context.Context, pullR
 	}), nil
 }
 
-func contains(slice []string, item string) bool {
-	for _, s := range slice {
-		if s == item {
-			return true
-		}
-	}
-	return false
-}
-
 // PullRequestReassignPost - Переназначить конкретного ревьювера на другого из его команды
 func (s *PullRequestsAPIService) PullRequestReassignPost(ctx context.Context, pullRequestReassignPostRequest PullRequestReassignPostRequest) (ImplResponse, error) {
 	transaction, err := s.db.BeginTx(ctx, nil)
@@ -212,7 +180,8 @@ func (s *PullRequestsAPIService) PullRequestReassignPost(ctx context.Context, pu
 		return Response(500, nil), err
 	}
 
-	if !contains(currentReviewers, pullRequestReassignPostRequest.OldUserId) {
+	oldIndex := slices.Index(currentReviewers, pullRequestReassignPostRequest.OldUserId)
+	if oldIndex < 0 {
 		return Response(409, ErrorResponse{
 			Error: ErrorResponseError{
 				Code:    "NOT_ASSIGNED",
@@ -234,19 +203,10 @@ func (s *PullRequestsAPIService) PullRequestReassignPost(ctx context.Context, pu
 		}), nil
 	}
 
-	teamMembers, err := storage.GetTeamWithMembers(ctx, transaction, oldReviewerUser.TeamName)
+	excluded := append(currentReviewers, storagePullRequest.AuthorId)
+	availableCandidates, err := storage.PickReviewers(ctx, transaction, oldReviewerUser.TeamName, excluded, 1)
 	if err != nil {
 		return Response(500, nil), err
-	}
-
-	var availableCandidates []storage.StorageUser
-	for _, member := range teamMembers {
-		if member.IsActive &&
-			member.UserId != pullRequestReassignPostRequest.OldUserId &&
-			member.UserId != storagePullRequest.AuthorId &&
-			!contains(currentReviewers, member.UserId) {
-			availableCandidates = append(availableCandidates, member)
-		}
 	}
 
 	if len(availableCandidates) == 0 {
@@ -258,20 +218,17 @@ func (s *PullRequestsAPIService) PullRequestReassignPost(ctx context.Context, pu
 		}), nil
 	}
 
-	newReviewerUser := availableCandidates[rand.Intn(len(availableCandidates))]
+	newReviewerId := availableCandidates[0]
 	err = storage.ReplacePRReviewer(ctx, transaction,
 		pullRequestReassignPostRequest.PullRequestId,
 		pullRequestReassignPostRequest.OldUserId,
-		newReviewerUser.UserId,
+		newReviewerId,
 	)
 	if err != nil {
 		return Response(500, nil), err
 	}
 
-	updatedReviewers, err := storage.GetPRReviewers(ctx, transaction, storagePullRequest.PullRequestId)
-	if err != nil {
-		return Response(500, nil), err
-	}
+	currentReviewers[oldIndex] = newReviewerId
 
 	err = transaction.Commit()
 	if err != nil {
@@ -283,13 +240,13 @@ func (s *PullRequestsAPIService) PullRequestReassignPost(ctx context.Context, pu
 		PullRequestName:   storagePullRequest.PullRequestName,
 		AuthorId:          storagePullRequest.AuthorId,
 		Status:            storagePullRequest.Status,
-		AssignedReviewers: updatedReviewers,
+		AssignedReviewers: currentReviewers,
 		CreatedAt:         storagePullRequest.CreatedAt,
 		MergedAt:          storagePullRequest.MergedAt,
 	}
 
 	return Response(200, PullRequestReassignPost200Response{
 		Pr:         openapiPullRequest,
-		ReplacedBy: newReviewerUser.UserId,
+		ReplacedBy: newReviewerId,
 	}), nil
 }

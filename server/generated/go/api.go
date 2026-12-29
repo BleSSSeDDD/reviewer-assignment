@@ -68,5 +68,5 @@ type TeamsAPIServicer interface {
 // and updated with the logic required for the API.
 type UsersAPIServicer interface { 
 	UsersSetIsActivePost(context.Context, UsersSetIsActivePostRequest) (ImplResponse, error)
-	UsersGetReviewGet(context.Context, string) (ImplResponse, error)
+	UsersGetReviewGet(context.Context, string, int64, int64) (ImplResponse, error)
 }

@@ -152,33 +152,30 @@ func SetUserActive(ctx context.Context, db someSqlQuery, userId string, active b
 	return user, err
 }
 
-// ищет в бд юзера, потом его пул реквсты и возвращает их слайс и ошибку, если что-то пошло не так
-func GetUserReviewPRs(ctx context.Context, db someSqlQuery, userId string) ([]StoragePullRequest, error) {
+// Если limit не задан, возвращаем все назначения пользователя.
+func GetUserReviewPRs(ctx context.Context, db someSqlQuery, userId string, limit, offset int64) ([]StoragePullRequest, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT pull_requests.request_id, pull_requests.title, pull_requests.user_id, pull_requests.status, pull_requests.created_at, pull_requests.merged_at
-		FROM pull_requests 
-		JOIN pull_requests_reviewers ON pull_requests.request_id = pull_requests_reviewers.request_id
-		WHERE pull_requests_reviewers.reviewer_id = $1
-	`, userId)
+        SELECT p.request_id, p.title, p.user_id, p.status
+        FROM pull_requests_reviewers r
+        JOIN pull_requests p ON p.request_id = r.request_id
+        WHERE r.reviewer_id = $1
+        ORDER BY r.request_id
+        LIMIT NULLIF($2::bigint, 0) OFFSET $3
+    `, userId, limit, offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var UserPullRequests []StoragePullRequest
+	var requests []StoragePullRequest
 	for rows.Next() {
-		var pullRequest StoragePullRequest
-		if err := rows.Scan(&pullRequest.PullRequestId, &pullRequest.PullRequestName, &pullRequest.AuthorId, &pullRequest.Status, &pullRequest.CreatedAt, &pullRequest.MergedAt); err != nil {
+		var pr StoragePullRequest
+		if err := rows.Scan(&pr.PullRequestId, &pr.PullRequestName, &pr.AuthorId, &pr.Status); err != nil {
 			return nil, err
 		}
-		UserPullRequests = append(UserPullRequests, pullRequest)
+		requests = append(requests, pr)
 	}
-
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	return UserPullRequests, nil
+	return requests, rows.Err()
 }
 
 // получает всех юзеров команды, если пользователей нет, то пустой слайс
@@ -213,12 +210,36 @@ func CreatePullRequest(ctx context.Context, db someSqlQuery, pullRequestId, titl
     `, pullRequestId, title, authorId))
 }
 
-// добавляет ревьюера к пул реквесту, если уже есть то ошибка
-func AddReviewerToPR(ctx context.Context, db someSqlQuery, pullRequestId, reviewerId string) error {
+func PickReviewers(ctx context.Context, db someSqlQuery, teamName string, excluded []string, limit int) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `
+        SELECT user_id FROM users
+        WHERE team_name = $1 AND is_active AND user_id <> ALL($2::varchar[])
+        ORDER BY random() LIMIT $3
+    `, teamName, pq.Array(excluded), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	reviewers := make([]string, 0, limit)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		reviewers = append(reviewers, id)
+	}
+	return reviewers, rows.Err()
+}
+
+func AddReviewersToPR(ctx context.Context, db someSqlQuery, pullRequestId string, reviewerIds []string) error {
+	if len(reviewerIds) == 0 {
+		return nil
+	}
 	_, err := db.ExecContext(ctx, `
-        INSERT INTO pull_requests_reviewers (request_id, reviewer_id) 
-        VALUES ($1, $2)
-    `, pullRequestId, reviewerId)
+        INSERT INTO pull_requests_reviewers (request_id, reviewer_id)
+        SELECT $1, unnest($2::varchar[])
+    `, pullRequestId, pq.Array(reviewerIds))
 	return err
 }
 

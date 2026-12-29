@@ -65,6 +65,7 @@ export default function() {
     members: [
       { user_id: author, username: 'E2E_User1', is_active: true },
       { user_id: reviewer, username: 'E2E_User2', is_active: true },
+      { user_id: `inactive_${timestamp}`, username: 'Inactive', is_active: false },
     ],
   };
   
@@ -137,6 +138,27 @@ export default function() {
       r.json('pull_requests')?.some((pr) => pr.pull_request_id === prPayload.pull_request_id),
   });
 
+  const firstId = `a_${timestamp}`;
+  res = http.post(`${BASE_URL}/pullRequest/create`, JSON.stringify({
+    ...prPayload, pull_request_id: firstId,
+  }), { headers });
+  check(res, { 'второй PR создан': (r) => r.status === 201 });
+
+  const history = `${BASE_URL}/users/getReview?user_id=${reviewer}`;
+  const page = (params) => http.get(history + params).json('pull_requests').map((pr) => pr.pull_request_id);
+  const all = page('');
+  check(all, {
+    'без limit возвращаются все PR в порядке ID': (ids) =>
+      ids.length === 2 && ids[0] === firstId && ids[1] === prPayload.pull_request_id,
+  });
+  check(page('&limit=1'), {
+    'первая страница': (ids) => ids.length === 1 && ids[0] === firstId,
+  });
+  check(page('&limit=1&offset=1'), {
+    'вторая страница': (ids) => ids.length === 1 && ids[0] === prPayload.pull_request_id,
+  });
+  check(page('&limit=100&offset=2'), { 'за последней страницей пустой список': isEmptyList });
+
   res = http.get(`${BASE_URL}/users/getReview?user_id=${author}`);
   check(res, {
     'у автора пустой список ревью': (r) => r.status === 200 &&
@@ -157,6 +179,12 @@ export default function() {
   }), { headers });
   check(res, { 'смена статуса сохраняет команду': (r) =>
     r.status === 200 && r.json('user.is_active') === false && r.json('user.team_name') === teamPayload.team_name,
+  });
+  res = http.post(`${BASE_URL}/pullRequest/create`, JSON.stringify({
+    ...prPayload, pull_request_id: `no_reviewer_${timestamp}`,
+  }), { headers });
+  check(res, { 'неактивные участники и автор не назначены': (r) =>
+    r.status === 201 && isEmptyList(r.json('pr.assigned_reviewers')),
   });
   checkReassign(timestamp, headers);
   

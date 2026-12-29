@@ -49,8 +49,8 @@ func (s *UsersAPIService) UsersSetIsActivePost(ctx context.Context, req UsersSet
 }
 
 // UsersGetReviewGet - Получить PR'ы, где пользователь назначен ревьювером
-func (s *UsersAPIService) UsersGetReviewGet(ctx context.Context, userId string) (ImplResponse, error) {
-	storagePullRequests, err := storage.GetUserReviewPRs(ctx, s.db, userId)
+func (s *UsersAPIService) UsersGetReviewGet(ctx context.Context, userId string, limit, offset int64) (ImplResponse, error) {
+	storagePullRequests, err := storage.GetUserReviewPRs(ctx, s.db, userId, limit, offset)
 	if err != nil {
 		return Response(500, nil), err
 	}
