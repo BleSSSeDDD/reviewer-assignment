@@ -22,7 +22,7 @@ func NewUsersAPIService(db *sql.DB) *UsersAPIService {
 
 // UsersSetIsActivePost - Установить флаг активности пользователя
 func (s *UsersAPIService) UsersSetIsActivePost(ctx context.Context, req UsersSetIsActivePostRequest) (ImplResponse, error) {
-	updatedStorageUser, err := storage.SetUserActive(ctx, s.db, req.UserId, req.IsActive)
+	updatedStorageUser, err := storage.SetUserActive(ctx, s.db, req.UserId, *req.IsActive)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Response(404, ErrorResponse{
 			Error: ErrorResponseError{

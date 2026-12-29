@@ -45,6 +45,10 @@ paths:
                 $ref: "#/components/schemas/_team_add_post_201_response"
           description: Команда создана
         "400":
+          description: Некорректный запрос или превышена длина поля
+        "422":
+          description: Отсутствует обязательное поле команды или участника
+        "409":
           content:
             application/json:
               example:
@@ -117,6 +121,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/_users_setIsActive_post_200_response"
           description: Обновлённый пользователь
+        "422":
+          description: Не указан user_id или is_active
         "404":
           content:
             application/json:

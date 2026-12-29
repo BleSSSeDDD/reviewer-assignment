@@ -19,7 +19,7 @@ type TeamMember struct {
 
 	Username string `json:"username"`
 
-	IsActive bool `json:"is_active"`
+	IsActive *bool `json:"is_active"`
 }
 
 // AssertTeamMemberRequired checks if the required fields are not zero-ed

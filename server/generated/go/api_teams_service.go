@@ -49,7 +49,7 @@ func (s *TeamsAPIService) TeamAddPost(ctx context.Context, team Team) (ImplRespo
 	}
 
 	for _, member := range team.Members {
-		err = storage.CreateOrUpdateUser(ctx, transaction, member.UserId, member.Username, team.TeamName, member.IsActive)
+		err = storage.CreateOrUpdateUser(ctx, transaction, member.UserId, member.Username, team.TeamName, *member.IsActive)
 		if err != nil {
 			if storage.IsValueTooLong(err) {
 				return Response(400, ErrorResponse{
@@ -99,7 +99,7 @@ func (s *TeamsAPIService) TeamGetGet(ctx context.Context, teamName string) (Impl
 		openapiMembers = append(openapiMembers, TeamMember{
 			UserId:   storageMember.UserId,
 			Username: storageMember.Username,
-			IsActive: storageMember.IsActive,
+			IsActive: &storageMember.IsActive,
 		})
 	}
 

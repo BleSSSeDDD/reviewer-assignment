@@ -17,7 +17,7 @@ type UsersSetIsActivePostRequest struct {
 
 	UserId string `json:"user_id"`
 
-	IsActive bool `json:"is_active"`
+	IsActive *bool `json:"is_active"`
 }
 
 // AssertUsersSetIsActivePostRequestRequired checks if the required fields are not zero-ed

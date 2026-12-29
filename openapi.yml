@@ -162,6 +162,10 @@ paths:
                       username: Bob
                       is_active: true
         '400':
+          description: Некорректный запрос или превышена длина поля
+        '422':
+          description: Отсутствует обязательное поле команды или участника
+        '409':
           description: Команда уже существует
           content:
             application/json:
@@ -234,6 +238,8 @@ paths:
                   username: Bob
                   team_name: backend
                   is_active: false
+        '422':
+          description: Не указан user_id или is_active
         '404':
           description: Пользователь не найден
           content:
