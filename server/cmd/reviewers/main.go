@@ -12,8 +12,8 @@ import (
 )
 
 func main() {
-	if os.Getenv("GITHUB_EVENT_NAME") != "pull_request_target" {
-		log.Fatal("expected pull_request_target")
+	if os.Getenv("GITHUB_EVENT_NAME") != "pull_request" {
+		log.Fatal("expected pull_request")
 	}
 	client, err := github.NewClient(os.Getenv("GITHUB_TOKEN"), os.Getenv("GITHUB_REPOSITORY"), os.Getenv("REVIEWERS_JSON"))
 	if err != nil {
